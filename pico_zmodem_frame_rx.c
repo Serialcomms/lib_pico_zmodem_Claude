@@ -1,6 +1,5 @@
 #include "pico/stdlib.h"
 #include "pico/time.h"
-#include "pico/sync.h"
 
 #include "pico_dma_printf.h"
 #include "pico_zmodem_base.h"
@@ -10,86 +9,151 @@
 #include "pico_zmodem_rx_bin_frame.h"
 #include "pico_zmodem_rx_zdle_values.h"
 
-extern char get_printing_ascii_char(char test_char);
-
 zmodem_frame_t receive_frame;
+
+// Frames start   * * ZDLE B   (hex header)   or   * ZDLE A / C   (binary header).
+// Anything else on the line between frames is skipped.
 
 int wait_for_frame_start_zpad(int timeout_ms) {
 
-  absolute_time_t frame_header_timeout = make_timeout_time_ms(timeout_ms); // use 100 as good default
+  absolute_time_t frame_header_timeout = make_timeout_time_ms(timeout_ms);
 
-  bool waiting_for_zpad = true;
-  
-  int start_char = 0;
+  int start_char;
 
   do {
 
-    start_char = stdio_getchar_timeout_us(100);
+    start_char = zmodem_rx_char(10 * 1000);
 
-    waiting_for_zpad = !time_reached(frame_header_timeout);
+    if (zmodem_rx_cancel_received()) {
 
-  } while (waiting_for_zpad == true && start_char != Z_PAD);
+      return ZDLE_CANCELLED;
+    }
+
+  } while (start_char != Z_PAD && !time_reached(frame_header_timeout));
 
   return (start_char == Z_PAD) ? Z_PAD : PICO_ERROR_TIMEOUT;
+}
 
+// The header's four info bytes are flags (ZF3..ZF0) or a file position
+// (ZP0..ZP3, low byte first), depending on the frame type: keep both.
+
+void zmodem_store_frame_header(const uint8_t header[5]) {
+
+  receive_frame.frame_type_number = header[0];
+
+  for (int i = 0; i < 4; i++) {
+
+    receive_frame.frame_header_flags[i] = header[i + 1];
+    receive_frame.frame_file_position[i] = header[i + 1];
+  }
+
+  receive_frame.frame_position = (uint32_t)header[1] | (uint32_t)header[2] << 8 |
+                                 (uint32_t)header[3] << 16 | (uint32_t)header[4] << 24;
+}
+
+static void reset_receive_frame(void) {
+
+  receive_frame.frame_valid = false;
+  receive_frame.frame_timeout = false;
+  receive_frame.frame_type_number = Z_INVALID;
+  receive_frame.frame_position = 0;
+}
+
+static int rx_char_after_zpads(void) {
+
+  int c;
+
+  do {
+
+    c = zmodem_rx_char(ZMODEM_RX_CHAR_TIMEOUT_US);
+
+  } while (c == Z_PAD);
+
+  return c;
+}
+
+static bool is_frame_encoding(int c) {
+
+  return c == Z_HEX || c == Z_BIN || c == Z_BIN32;
+}
+
+static int milliseconds_until(absolute_time_t t) {
+
+  int64_t us = absolute_time_diff_us(get_absolute_time(), t);
+
+  return (us > 0) ? (int)(us / 1000) + 1 : 0;
+}
+
+// Waits for   ZPAD [ZPAD] ZDLE encoding-letter   and returns the letter.
+// A '*' in the middle of data is not a header start: such noise is skipped,
+// not counted as an error, as lrzsz does.
+
+static int wait_for_frame_start(int timeout_ms) {
+
+  absolute_time_t frame_header_timeout = make_timeout_time_ms(timeout_ms);
+
+  do {
+
+    int c = wait_for_frame_start_zpad(milliseconds_until(frame_header_timeout));
+
+    if (c != Z_PAD) {
+
+      return c;       // timeout or cancelled
+    }
+
+    if (rx_char_after_zpads() == Z_DLE) {
+
+      c = zmodem_rx_char(ZMODEM_RX_CHAR_TIMEOUT_US);
+
+      if (is_frame_encoding(c) || zmodem_rx_cancel_received()) {
+
+        return zmodem_rx_cancel_received() ? ZDLE_CANCELLED : c;
+      }
+    }
+
+  } while (!time_reached(frame_header_timeout));
+
+  return PICO_ERROR_TIMEOUT;
+}
+
+static void receive_header(int encoding_char) {
+
+  if (encoding_char == Z_HEX) {
+
+    zmodem_receive_frame_header_hex();
+
+  } else {
+
+    zmodem_receive_frame_header_binary(encoding_char);
+  }
 }
 
 void zmodem_rx_frame_header(int timeout_ms) {
 
-  // receive_frame.frame_length = 0;
-  receive_frame.frame_valid = false;
-  receive_frame.frame_timeout = false;
-  
-  //bool waiting_for_zpad = false;
+  reset_receive_frame();
 
-  int frame_type_char = PICO_ERROR_TIMEOUT;
+  int start_char = wait_for_frame_start(timeout_ms);
 
-  int start_char = wait_for_frame_start_zpad(timeout_ms);
+  if (start_char == ZDLE_CANCELLED) {
 
-   if (start_char == PICO_ERROR_TIMEOUT) {
+    receive_frame.frame_type_number = Z_CAN;
+
+  } else if (start_char == PICO_ERROR_TIMEOUT) {
 
     receive_frame.frame_timeout = true;
-
     receive_frame.frame_type_number = Z_TIMEOUT;
-     
-   } else {
 
-    // expected next frame type character here = ZPAD or ZDLE only
+  } else {
 
-    frame_type_char = stdio_getchar();
-
-    if (frame_type_char == Z_PAD) { // ZPAD here = Hex Header
-
-    // dma_printf("ZPAD Received, Starting Pico RX Frame Header, type = HEX\r\n");
-
-      zmodem_receive_frame_header_hex();
-
-    } else if (frame_type_char == Z_DLE) { // ZDLE here = 16/32 Bit CRC Binary Header
-
-      // dma_printf("ZPAD Received, Starting Pico RX Frame Header, type = BIN\r\n");
-        
-      zmodem_receive_frame_header_binary();
-
-    } else { // Malformed header or timeout
-
-      if (frame_type_char == PICO_ERROR_TIMEOUT) {
-
-        receive_frame.frame_type_number = Z_TIMEOUT;
-
-        dma_printf("ZPAD Received, stdio timeout\r\n");
-
-      } else {
-
-        receive_frame.frame_type_number = 254;
-
-        char wrong_char = get_printing_ascii_char(frame_type_char);
-
-        dma_printf("ZPAD Received, malformed header, frame type char = %c (%02X)\r\n", wrong_char, frame_type_char);
-
-      }
-    
-    }
-  
+    receive_header(start_char);
   }
 
-}  
+  if (zmodem_rx_cancel_received()) {
+
+    receive_frame.frame_type_number = Z_CAN;
+
+  } else if (!receive_frame.frame_valid && !receive_frame.frame_timeout) {
+
+    receive_frame.frame_type_number = Z_INVALID;
+  }
+}

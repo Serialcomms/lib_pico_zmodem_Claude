@@ -23,7 +23,6 @@ target_sources(${PICO_LIBRARY_NAME} INTERFACE
 
     pico_zmodem_tx_zdle_values.c
 
-    pico_zmodem_rx_sub_packet.c 
 
     pico_zmodem_tx_sub_packet.c  
 

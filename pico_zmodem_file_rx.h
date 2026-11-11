@@ -1,25 +1,25 @@
 #ifndef ZMODEM_FILE_RECEIVE_H
 #define ZMODEM_FILE_RECEIVE_H
 
-void zmodem_receive_file();
+#include <stdbool.h>
 
-void zmodem_receive_complete();
+// Receives files until the sender ends the session. Returns true if every
+// file offered was stored complete; false if the session was cancelled,
+// timed out, or a file could not be written.
 
-void frame_z_timeout();
+bool zmodem_receive_file(void);
 
-void frame_z_request_init();
+// Used by the ZFILE and ZDATA handlers
 
-void frame_z_file_data();
-
-void frame_z_unknown();
-
-void frame_z_file_end();
-
-void frame_z_finish();
+void zmodem_receive_progress(void);
+void zmodem_receive_error(void);
+void zmodem_receive_abort(const char *reason);
+void zmodem_receive_cancelled(void);
+void zmodem_close_and_remove_partial_file(void);
+void zmodem_close_received_file(void);
+void zmodem_note_file_failed(void);
 
 void show_rx_bin_payload_buffer(uint buffer_bytes);
-void zmodem_show_bin_frame_file_data();
-
-//extern zmodem_file_t receive_file;
+void zmodem_show_bin_frame_file_data(void);
 
 #endif

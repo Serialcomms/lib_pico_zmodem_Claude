@@ -1,89 +1,98 @@
-
 #include "pico/stdlib.h"
 #include "pico_dma_printf.h"
 #include "pico_zmodem_base.h"
-#include "pico/status_led.h"
 #include "pico_zmodem_rx_zdle_values.h"
 
-int zmodem_convert_zdle_escaped_byte() {
+// The sender cancels with five or more CAN (= ZDLE) bytes in a row; lrzsz
+// sends ten. They are counted on the raw line, wherever they arrive.
 
-    static size_t control_c_count = 0;
+static uint cancel_count;
 
-    int ZDLE_C = PICO_ERROR_TIMEOUT;
-   
-    //char NEXT_C = stdio_getchar();
+int zmodem_rx_char(uint32_t timeout_us) {
 
-    int NEXT_C = stdio_getchar_timeout_us(10000);
+    int c = stdio_getchar_timeout_us(timeout_us);
 
-        switch (NEXT_C) {
+    cancel_count = (c == CAN) ? cancel_count + 1 : 0;
 
-        // zmodem software escapes ZDLE (0x18), 0x10, 0x90, 0x11, 0x91, 0x13, and 0x93.
-
-        case Z_CRCE:  ZDLE_C = 0x1000 + Z_CRCE;  break;
-        case Z_CRCG:  ZDLE_C = 0x1000 + Z_CRCG;  break; 
-        case Z_CRCQ:  ZDLE_C = 0x1000 + Z_CRCQ;  break; 
-        case Z_CRCW:  ZDLE_C = 0x1000 + Z_CRCW;  break;  
-        case Z_RUB0:  ZDLE_C = 0x7f;             break;
-        case Z_RUB1:  ZDLE_C = 0xff;             break;
-        case PICO_ERROR_TIMEOUT: ZDLE_C = PICO_ERROR_TIMEOUT; break;
-        //case Z_DLE:   ZDLE_C = Z_DLEE;           break;
-         
-        default:
-
-            if (NEXT_C == Z_DLE) {
-
-                control_c_count += 1;
-
-                if (control_c_count == 5) {
-
-                    status_led_set_state(1);
-
-                    ZDLE_C = 0x3000;
-
-                } else {
-
-                    ZDLE_C = Z_DLEE;
-
-                }
-            
-            } else {
-
-                control_c_count = 0;
-
-                ZDLE_C = NEXT_C ^ 0x40;
-
-            }
-        
-           // ZDLE_C = NEXT_C ^ 0x40;
-
-            // dma_printf("receive Z_DLE converted control escape sequence, NEXT_C = %02x, ZDLE_C = %02x\r\n", NEXT_C, ZDLE_C);
-
-        break;
-
-        }
-
-    return ZDLE_C;
-
+    return c;
 }
 
-int zmodem_receive_zdle_escaped_value() {
+bool zmodem_rx_cancel_received(void) {
 
-    int ZDLE_C;
+    return cancel_count >= 5;
+}
 
-    //char THIS_C = stdio_getchar();
+void zmodem_rx_cancel_reset(void) {
 
-    int THIS_C = stdio_getchar_timeout_us(10000);
+    cancel_count = 0;
+}
 
-    if (THIS_C == Z_DLE) { 
-        
-        ZDLE_C = zmodem_convert_zdle_escaped_byte();
+static bool is_flow_control(int c) {
 
-    } else {   
+    return c == XON || c == XOFF || c == (XON | 0x80) || c == (XOFF | 0x80);
+}
 
-        ZDLE_C = THIS_C;
+// XON and XOFF are always sent escaped inside ZMODEM data, so an unescaped
+// one is flow control from the line and is skipped, as lrzsz does.
 
-    } 
+static int rx_char_skipping_flow_control(void) {
 
-    return ZDLE_C;
+    int c;
 
+    do {
+
+        c = zmodem_rx_char(ZMODEM_RX_CHAR_TIMEOUT_US);
+
+    } while (is_flow_control(c));
+
+    return c;
+}
+
+static int zdle_escape_value(int c) {
+
+    switch (c) {
+
+        case Z_CRCE:
+        case Z_CRCG:
+        case Z_CRCQ:
+        case Z_CRCW:    return 0x1000 + c;
+
+        case Z_RUB0:    return 0x7f;
+        case Z_RUB1:    return 0xff;
+
+        default:        break;
+    }
+
+    // ZDLE escapes a byte by sending it with bit 6 set: 0x18 -> 'X', 0x90 -> 0xd0
+
+    return ((c & 0x60) == 0x40) ? (c ^ 0x40) : ZDLE_BAD_ESCAPE;
+}
+
+int zmodem_convert_zdle_escaped_byte(void) {
+
+    int c = rx_char_skipping_flow_control();
+
+    while (c == CAN && !zmodem_rx_cancel_received()) {
+
+        c = rx_char_skipping_flow_control();
+    }
+
+    if (zmodem_rx_cancel_received()) {
+
+        return ZDLE_CANCELLED;
+    }
+
+    if (c == PICO_ERROR_TIMEOUT) {
+
+        return ZDLE_TIMEOUT;
+    }
+
+    return zdle_escape_value(c);
+}
+
+int zmodem_receive_zdle_escaped_value(void) {
+
+    int c = rx_char_skipping_flow_control();
+
+    return (c == Z_DLE) ? zmodem_convert_zdle_escaped_byte() : c;
 }

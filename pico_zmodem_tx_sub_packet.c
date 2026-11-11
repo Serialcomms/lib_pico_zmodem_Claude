@@ -110,7 +110,7 @@ void zmodem_send_subpacket_crc_16() {
   
     send_subpacket.timeout = false;
 
-  do {
+  while (payload_index < subpacket_size) {   // an empty subpacket sends no data bytes
 
     uint8_t send_byte = send_subpacket.payload_bytes[payload_index];
 
@@ -122,7 +122,7 @@ void zmodem_send_subpacket_crc_16() {
 
     payload_index += 1;
 
-  } while (payload_index < subpacket_size);
+  }
 
     //uart_tx_wait_blocking(uart0);
 

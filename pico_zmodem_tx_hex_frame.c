@@ -204,3 +204,33 @@ void transmit_zeof_header(uint32_t file_position) {
 
 
 }
+
+// Repeats the last header sent, for a ZNAK from the other end.
+
+void transmit_last_header_again(void) {
+
+    uint8_t frame_type = tx_header_buffer[0];
+
+    transmit_header_type_hex(tx_header_buffer, 5);
+
+    if (frame_type != Z_ACK && frame_type != Z_FIN) {
+
+        stdio_putchar_raw(XON);
+    }
+}
+
+// Aborts the session: five or more CAN, then backspaces to erase them from
+// a terminal, as lrzsz does.
+
+void transmit_cancel_sequence(void) {
+
+    for (int i = 0; i < 8; i++) {
+
+        stdio_putchar_raw(CAN);
+    }
+
+    for (int i = 0; i < 8; i++) {
+
+        stdio_putchar_raw('\b');
+    }
+}

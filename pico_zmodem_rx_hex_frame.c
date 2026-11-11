@@ -2,192 +2,123 @@
 
 #include "pico_dma_printf.h"
 #include "pico_zmodem_base.h"
+#include "pico_zmodem_crc_tables.h"
 
 #include "pico_zmodem_frame_rx.h"
 #include "pico_zmodem_rx_hex_frame.h"
+#include "pico_zmodem_rx_zdle_values.h"
 
 extern char get_printing_ascii_char(char test_char);
-extern uint8_t convert_ascii_char_to_byte(char ascii_char);
-extern uint8_t convert_ascii_char_pair_to_byte(char high, char low);
 
-void zmodem_receive_frame_header_hex() {
+#define HEX_HEADER_DIGITS 14    // type, 4 info bytes, 2 CRC bytes; then CR LF [XON]
 
-  int zdle_char; 
-  int encoding_ascii_char; //frame_type_ascii_char;
+static bool is_hex_digit(int c) {
 
-  zdle_char = stdio_getchar();
-
-  if (zdle_char == Z_DLE) {
-
-    encoding_ascii_char = stdio_getchar(); // this char must be ASCII capital B only
-
-    if (encoding_ascii_char == 'B') { // ASCII
-
-      receive_frame.frame_encoding = 'B';
-
-      zmodem_receive_hex_frame_header_info();
-
-      zmodem_populate_hex_frame_header_info();
-
-    } else {
-
-      dma_printf("incorrect encoding at start of hex header\r\n");
-
-    }
-  
-  } else {
-
-    dma_printf("ZDLE character not found at start of hex header\r\n");
-
-  }
- 
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-void zmodem_receive_hex_frame_header_info() {
-    
-  size_t byte_count = 0;
-    
-  bool waiting_for_header = true;
-    
+static bool receive_hex_digits(void) {
+
   receive_frame.frame_header_length = 0;
-    
-  do {     // <frame header> [CR] LF [XON]
 
-    char header_info_char = stdio_getchar();
+  for (int i = 0; i < HEX_HEADER_DIGITS; i++) {
 
-    if (header_info_char >= '0' && header_info_char <= '9') {
+    int c = zmodem_rx_char(ZMODEM_RX_CHAR_TIMEOUT_US);
 
-      receive_frame.frame_info_bytes[byte_count] = header_info_char;
+    if (!is_hex_digit(c)) {
 
-      byte_count += 1;
+      dma_printf("HEX header, invalid character %02x at %i\r\n", c & 0xff, i);
 
-    } else if (header_info_char >= 'a' && header_info_char <= 'f') {
-
-      receive_frame.frame_info_bytes[byte_count] = header_info_char;
-
-      byte_count += 1;
-
-    } else if (header_info_char == LF || header_info_char == 0x8A)  {   
-
-      receive_frame.frame_header_length = byte_count;
-
-      waiting_for_header = false; // LF marks formal end of hex frame.
-
-      dma_printf("hex frame header info, bytes received = %i\r\n", byte_count);
-            
-    } else if (header_info_char == CR || header_info_char == 0x8D) {
-
-      dma_printf("HEX header, receive frame header info, skipping CR\r\n");
-
-      //byte_count += 1;  // skip CR 
-          
-    } else {
-
-      dma_printf("HEX header, receive frame header info, invalid byte = %02x\r\n", header_info_char);
-
-      //byte_count += 1;
-      
+      return false;
     }
 
-  } while (waiting_for_header == true && byte_count < 18);
+    receive_frame.frame_info_bytes[i] = (uint8_t)c;
+    receive_frame.frame_header_length = i + 1;
+  }
 
-  dma_printf("HEX header, receive frame header info, bytes received = %u\r\n", byte_count);
-
-  show_rx_hex_header_buffer(16);
-
+  return true;
 }
 
-void zmodem_populate_hex_frame_header_info() {
+static void convert_hex_digits(uint8_t bytes[7]) {
 
-  uint8_t Type_hi = receive_frame.frame_info_bytes[0];
-  uint8_t Type_lo = receive_frame.frame_info_bytes[1];
+  for (int i = 0; i < 7; i++) {
 
-  uint8_t F3_hi = receive_frame.frame_info_bytes[2];
-  uint8_t F3_lo = receive_frame.frame_info_bytes[3];
-
-  uint8_t F2_hi = receive_frame.frame_info_bytes[4];
-  uint8_t F2_lo = receive_frame.frame_info_bytes[5];
-
-  uint8_t F1_hi = receive_frame.frame_info_bytes[6];
-  uint8_t F1_lo = receive_frame.frame_info_bytes[7];
-
-  uint8_t F0_hi = receive_frame.frame_info_bytes[8];
-  uint8_t F0_lo = receive_frame.frame_info_bytes[9];
-
-  uint8_t CRC1_hi = receive_frame.frame_info_bytes[10];
-  uint8_t CRC1_lo = receive_frame.frame_info_bytes[11];
-  uint8_t CRC2_hi = receive_frame.frame_info_bytes[12];
-  uint8_t CRC2_lo = receive_frame.frame_info_bytes[13];
-
-  receive_frame.frame_type_number = convert_ascii_char_pair_to_byte(Type_hi, Type_lo);
-
-  char *hex_frame_type = get_zmodem_frame_short_text_from_value(receive_frame.frame_type_number);
-
-  dma_printf("HEX FRAME: Populate hex frame, extracted frame type number %u = %s\r\n", 
-    
-    receive_frame.frame_type_number, hex_frame_type);
-
-  receive_frame.frame_header_flags[0] = convert_ascii_char_pair_to_byte(F3_hi, F3_lo);
-  receive_frame.frame_header_flags[1] = convert_ascii_char_pair_to_byte(F2_hi, F2_lo);
-  receive_frame.frame_header_flags[2] = convert_ascii_char_pair_to_byte(F1_hi, F1_lo);
-  receive_frame.frame_header_flags[3] = convert_ascii_char_pair_to_byte(F0_hi, F0_lo);
-
-  receive_frame.frame_checksum_bytes[0] = convert_ascii_char_pair_to_byte(CRC1_hi, CRC1_lo);
-  receive_frame.frame_checksum_bytes[1] = convert_ascii_char_pair_to_byte(CRC2_hi, CRC2_lo);
-
-  receive_frame.frame_checksum_bytes[2] = 0;  // not used for hex frames
-  receive_frame.frame_checksum_bytes[3] = 0;  // not used for hex frames
-
-  dma_printf("HEX FRAME: Populate hex frame, Flags = %02x %02x %02x %02x, Checksum = %02x %02x\r\n",
-
-    receive_frame.frame_header_flags[0],
-    receive_frame.frame_header_flags[1],
-    receive_frame.frame_header_flags[2],
-    receive_frame.frame_header_flags[3],
-
-    receive_frame.frame_checksum_bytes[0],
-    receive_frame.frame_checksum_bytes[1]
-  
-  );
-  
-
+    bytes[i] = convert_ascii_char_pair_to_byte(receive_frame.frame_info_bytes[2 * i],
+                                               receive_frame.frame_info_bytes[2 * i + 1]);
+  }
 }
 
+static bool hex_header_crc_valid(const uint8_t bytes[7]) {
+
+  uint16_t crc = 0;
+
+  for (int i = 0; i < 7; i++) {
+
+    crc = update_crc_16(crc, bytes[i]);
+  }
+
+  return crc == 0;
+}
+
+// A hex header ends with CR LF (the LF often with bit 7 set), then XON for
+// most frame types. CR and LF must be read here: a subpacket may follow at
+// once, as after ZFILE. The XON is skipped as flow control.
+
+static void receive_hex_header_end(void) {
+
+  for (int i = 0; i < 2; i++) {
+
+    int c = zmodem_rx_char(ZMODEM_RX_CHAR_TIMEOUT_US);
+
+    if ((c & 0x7f) == LF || c == PICO_ERROR_TIMEOUT) {
+
+      return;
+    }
+  }
+}
+
+void zmodem_receive_frame_header_hex(void) {
+
+  uint8_t bytes[7];
+
+  receive_frame.frame_encoding = Z_HEX;
+
+  if (!receive_hex_digits()) {
+
+    return;
+  }
+
+  receive_hex_header_end();
+
+  convert_hex_digits(bytes);
+
+  receive_frame.frame_checksum_bytes[0] = bytes[5];
+  receive_frame.frame_checksum_bytes[1] = bytes[6];
+  receive_frame.frame_checksum_bytes[2] = 0;
+  receive_frame.frame_checksum_bytes[3] = 0;
+
+  if (!hex_header_crc_valid(bytes)) {
+
+    dma_printf("HEX header, CRC error\r\n");
+
+    return;
+  }
+
+  zmodem_store_frame_header(bytes);
+
+  receive_frame.frame_valid = true;
+}
 
 void show_rx_hex_header_buffer(uint buffer_bytes) {
 
-  size_t remainder = buffer_bytes % 8;
-
-  size_t buffer_index = 0;
-
-  buffer_bytes += remainder;
-
   uint8_t *payload = &receive_frame.frame_info_bytes[0];
 
-  do {
+  for (uint i = 0; i + 8 <= buffer_bytes && i + 8 <= sizeof(receive_frame.frame_info_bytes); i += 8) {
 
-    dma_printf(
-
-      "zmodem hex header bytes received = %02x %02x %02x %02x %02x %02x %02x %02x\t\t%c %c %c %c %c %c %c %c\r\n",
-
-      payload[buffer_index + 0], payload[buffer_index + 1],
-      payload[buffer_index + 2], payload[buffer_index + 3],
-      payload[buffer_index + 4], payload[buffer_index + 5],
-      payload[buffer_index + 6], payload[buffer_index + 7],
-
-      get_printing_ascii_char(payload[buffer_index + 0]),
-      get_printing_ascii_char(payload[buffer_index + 1]),
-      get_printing_ascii_char(payload[buffer_index + 2]),
-      get_printing_ascii_char(payload[buffer_index + 3]),
-      get_printing_ascii_char(payload[buffer_index + 4]),
-      get_printing_ascii_char(payload[buffer_index + 5]),
-      get_printing_ascii_char(payload[buffer_index + 6]),
-      get_printing_ascii_char(payload[buffer_index + 7])
-
-    );
-
-    buffer_index += 8;
-
-  } while (buffer_index < buffer_bytes);
-
+    dma_printf("zmodem hex header bytes received = %c%c%c%c%c%c%c%c\r\n",
+      get_printing_ascii_char(payload[i + 0]), get_printing_ascii_char(payload[i + 1]),
+      get_printing_ascii_char(payload[i + 2]), get_printing_ascii_char(payload[i + 3]),
+      get_printing_ascii_char(payload[i + 4]), get_printing_ascii_char(payload[i + 5]),
+      get_printing_ascii_char(payload[i + 6]), get_printing_ascii_char(payload[i + 7]));
+  }
 }

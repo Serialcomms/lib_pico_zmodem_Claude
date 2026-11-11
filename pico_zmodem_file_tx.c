@@ -107,12 +107,12 @@ void zmodem_prepare_transfer_summary(void *argv[]) {
 
         } else {
 
+            dma_printf("zmodem transfer summary, error %d opening file %u name = %s\r\n",
+                errno, (unsigned)file_number, (char *)argv[file_number]);
+
             busy_wait_ms(333);
 
             file_number += 1;
-
-            dma_printf("zmodem transfer summary, error %d opening file %i name = %s\r\n", 
-                errno, file_number, argv[file_number]);
 
         }       
 
@@ -286,15 +286,15 @@ void zmodem_prepare_file_info_subpacket() {
     unsigned int FILEMODE = 0100644;    // Permissions -rw-r--r--
     unsigned long FILESIZE = send_file.pico_file_size;
 
-    size_t info_size = snprintf(payload_info, payload_size,
+    size_t info_size = snprintf(payload_info, payload_size - name_size - 1,
 
         "%lu %lo %o 0 %u %lu",
 
         FILESIZE,
         MODTIME,   
         FILEMODE,
-        zmodem_sender.files_remaining,
-        zmodem_sender.total_byte_count
+        (unsigned)zmodem_sender.files_remaining,
+        (unsigned long)zmodem_sender.total_byte_count
         //FILESIZE
 
     );
@@ -353,40 +353,31 @@ void zmodem_send_file_data() {
 
     dma_printf("zdata send file, starting file read, pico file position = %i\r\n", send_file.pico_file_position);
 
-    do {    
+    bool last_payload;
+
+    // Every ZDATA header is followed by at least one subpacket, ending with
+    // Z_CRCE. ZEOF is sent once, by the caller.
+
+    do {
 
         bytes_read = fread(&send_subpacket.payload_bytes[0], 1, 1024, send_file.pico_file);
 
         send_subpacket.payload_size = bytes_read;
 
-        send_file.pico_file_position = ftell(send_file.pico_file);
+        send_file.pico_file_position += bytes_read;
 
-        dma_printf("zdata send file, bytes read = %i, pico file position = %i\r\n", 
-            bytes_read, send_file.pico_file_position);
+        last_payload = (bytes_read < 1024) || (send_file.pico_file_position >= send_file.pico_file_size);
 
-        if (bytes_read == 0) {
-
-            zmodem_send_end_of_file();
-
-        } else if (bytes_read == 1024) {
-
-            if (send_file.pico_file_position == send_file.pico_file_size) {
-
-                zmodem_send_last_payload();
-
-            } else {
-
-                zmodem_send_full_payload();
-
-            }
-  
-        } else {
+        if (last_payload) {
 
             zmodem_send_last_payload();
 
+        } else {
+
+            zmodem_send_full_payload();
         }
 
-    } while (bytes_read > 0);
+    } while (!last_payload);
 
 }
 

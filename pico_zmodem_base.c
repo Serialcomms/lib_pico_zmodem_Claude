@@ -29,7 +29,8 @@ const zmodem_frame_lookup_type_t ZMODEM_FRAME_TYPE_DECODER[] = {
     [Z_WAITING]   = { NULL,              "Z_WAITING"     ,   "pseudo frame type: waiting for new frame"  },
     [Z_SENDING]   = { NULL,              "Z_SENDING"     ,   "pseudo frame type: transmitting frame"     },
     [Z_RECEIVE]   = { NULL,              "Z_RECEIVING"   ,   "pseudo frame type: receiving frame"        },
-    [Z_TIMEOUT]   = { NULL,              "Z_TIMEOUT"     ,   "pseudo frame type: stdio timeout"          }
+    [Z_TIMEOUT]   = { NULL,              "Z_TIMEOUT"     ,   "pseudo frame type: stdio timeout"          },
+    [Z_INVALID]   = { NULL,              "Z_INVALID"     ,   "pseudo frame type: garbled header"         }
   
 };
 
@@ -44,9 +45,17 @@ const zmodem_zdle_lookup_type_t ZMODEM_ZDLE_TYPE_DECODER[] = {
 
 };
 
+#define FRAME_TYPE_COUNT (sizeof(ZMODEM_FRAME_TYPE_DECODER) / sizeof(ZMODEM_FRAME_TYPE_DECODER[0]))
+
+static bool known_frame_type(int zmodem_frame_type) {
+
+    return zmodem_frame_type >= 0 && zmodem_frame_type < (int)FRAME_TYPE_COUNT &&
+           ZMODEM_FRAME_TYPE_DECODER[zmodem_frame_type].ZMODEM_FRAME_TEXT_SHORT != NULL;
+}
+
 char *get_zmodem_frame_short_text_from_value(int zmodem_frame_type) {
 
-    if (zmodem_frame_type < 0 || zmodem_frame_type > Z_STDERR) {
+    if (!known_frame_type(zmodem_frame_type)) {
 
         return "UNKNOWN";
 
@@ -58,7 +67,7 @@ char *get_zmodem_frame_short_text_from_value(int zmodem_frame_type) {
 
 char *get_zmodem_frame_full_text_from_value(int zmodem_frame_type) {
 
-    if (zmodem_frame_type < 0 || zmodem_frame_type > Z_STDERR) {
+    if (!known_frame_type(zmodem_frame_type)) {
 
         return "Unknown Zmodem Frame type";
 
@@ -99,6 +108,12 @@ uint8_t convert_ascii_char_to_byte(char ascii_char) {
   static const char ascii_hex_digits[] = "0123456789abcdef?";
 
   uint8_t index = 0;
+
+  if (ascii_char >= 'A' && ascii_char <= 'F') {
+
+    ascii_char += 'a' - 'A';    // the spec says lower case; accept either
+
+  }
   
   while (ascii_char != ascii_hex_digits[index] && ascii_hex_digits[index] != '?') {
 

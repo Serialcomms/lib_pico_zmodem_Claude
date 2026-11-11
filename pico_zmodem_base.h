@@ -126,7 +126,10 @@
  
 #define ZF0_ZCACK1      0x01 // Acknowledge, then do command 
 
-#include "stdio.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
 
 typedef struct ZMODEM_ZF1_OPTIONS_PROFILE {
 
@@ -207,6 +210,7 @@ typedef struct ZMODEM_FRAME_HEADER_PROFILE {
     uint8_t frame_header_flags[4];      // frame header flags F3 F2 F1 F0
     uint8_t frame_file_position[4];     // file position bytes P0 P1 P2 P3
     uint8_t frame_checksum_bytes[4];
+    uint32_t frame_position;            // P0..P3 as a number (ZRPOS, ZDATA, ZEOF, ZACK)
    
 } zmodem_frame_t;
 
@@ -226,6 +230,8 @@ typedef struct ZMODEM_SUBPACKET_PROFILE {
     bool    payload_full;
     bool    ack_expected;
     bool    timeout;
+    bool    crc_valid;          // checksum matched
+    bool    cancelled;          // sender sent the CAN abort sequence
 
 } zmodem_subpacket_t;
 
@@ -262,6 +268,7 @@ typedef enum zmodem_frame_type_numbers_profile {
     Z_SENDING   = 21,
     Z_RECEIVE   = 22,
     Z_TIMEOUT   = 23,       // pseudo frame type
+    Z_INVALID   = 24,       // pseudo frame type: header garbled or checksum wrong
    
 
 } zmodem_frame_type_numbers;
