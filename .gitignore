@@ -1,3 +1,5 @@
+build
+!.vscode/*
 tests/host/zmodem_rx
 tests/host/zmodem_tx
 tests/host/__pycache__/

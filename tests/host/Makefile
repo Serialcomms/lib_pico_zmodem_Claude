@@ -1,5 +1,5 @@
 # Host build of lib_pico_zmodem's receiver, for tests/host/zmodem_test.py.
-LIB    = ../..
+LIB    = ../../lib_pico_zmodem
 CC     = cc
 CFLAGS = -std=gnu11 -funsigned-char -g -O1 -Wall -Wextra -Wno-unused-parameter \
          -fsanitize=address,undefined -fno-sanitize-recover=undefined \
