@@ -1,0 +1,4 @@
+#ifndef ZMODEM_FRAME_TRANSMIT_H
+#define ZMODEM_FRAME_TRANSMIT_H
+
+#endif
