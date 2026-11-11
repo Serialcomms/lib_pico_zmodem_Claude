@@ -15,7 +15,7 @@ zmodem_tx: tx_main.c host_sdk.c $(SRCS) $(wildcard $(LIB)/*.h)
 	$(CC) $(CFLAGS) tx_main.c host_sdk.c $(SRCS) -o $@
 
 test: zmodem_rx zmodem_tx
-	python3 zmodem_test.py
+	python3 zmodem_test.py && python3 zmodem_tx_test.py
 
 clean:
 	rm -f zmodem_rx zmodem_tx

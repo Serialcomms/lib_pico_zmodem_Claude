@@ -84,6 +84,26 @@ static int milliseconds_until(absolute_time_t t) {
   return (us > 0) ? (int)(us / 1000) + 1 : 0;
 }
 
+// After a ZPAD: returns the encoding letter, ZDLE_CANCELLED, or 0 if this
+// was not the start of a header.
+
+static int frame_start_after_zpad(void) {
+
+  if (rx_char_after_zpads() != Z_DLE) {
+
+    return zmodem_rx_cancel_received() ? ZDLE_CANCELLED : 0;
+  }
+
+  int c = zmodem_rx_char(ZMODEM_RX_CHAR_TIMEOUT_US);
+
+  if (zmodem_rx_cancel_received()) {
+
+    return ZDLE_CANCELLED;
+  }
+
+  return is_frame_encoding(c) ? c : 0;
+}
+
 // Waits for   ZPAD [ZPAD] ZDLE encoding-letter   and returns the letter.
 // A '*' in the middle of data is not a header start: such noise is skipped,
 // not counted as an error, as lrzsz does.
@@ -101,14 +121,11 @@ static int wait_for_frame_start(int timeout_ms) {
       return c;       // timeout or cancelled
     }
 
-    if (rx_char_after_zpads() == Z_DLE) {
+    c = frame_start_after_zpad();
 
-      c = zmodem_rx_char(ZMODEM_RX_CHAR_TIMEOUT_US);
+    if (c != 0) {
 
-      if (is_frame_encoding(c) || zmodem_rx_cancel_received()) {
-
-        return zmodem_rx_cancel_received() ? ZDLE_CANCELLED : c;
-      }
+      return c;
     }
 
   } while (!time_reached(frame_header_timeout));
@@ -128,11 +145,33 @@ static void receive_header(int encoding_char) {
   }
 }
 
+static void receive_frame_from_start(int start_char);
+
 void zmodem_rx_frame_header(int timeout_ms) {
 
   reset_receive_frame();
 
-  int start_char = wait_for_frame_start(timeout_ms);
+  receive_frame_from_start(wait_for_frame_start(timeout_ms));
+}
+
+// For a caller that has already read the first ZPAD, such as a sender
+// checking for a ZRPOS between subpackets.
+
+void zmodem_rx_frame_header_after_zpad(void) {
+
+  reset_receive_frame();
+
+  int start_char = frame_start_after_zpad();
+
+  receive_frame_from_start(start_char == 0 ? PICO_ERROR_TIMEOUT : start_char);
+
+  if (receive_frame.frame_type_number == Z_TIMEOUT) {
+
+    receive_frame.frame_type_number = Z_INVALID;
+  }
+}
+
+static void receive_frame_from_start(int start_char) {
 
   if (start_char == ZDLE_CANCELLED) {
 

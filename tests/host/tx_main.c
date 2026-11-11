@@ -4,7 +4,7 @@
 #include "pico_zmodem_file_tx.h"
 
 int main(int argc, char *argv[]) {
-    zmodem_send_file(argc - 1, (void **)&argv[1]);
+    bool sent = zmodem_send_file(argc - 1, (void **)&argv[1]);
     stdio_flush();
-    return 0;
+    return sent ? 0 : 1;
 }

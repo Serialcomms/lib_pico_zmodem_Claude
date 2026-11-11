@@ -145,26 +145,44 @@ void zmodem_send_subpacket_crc_16() {
     send_zdle_escaped_char(CRC16_BYTE_0);
     send_zdle_escaped_char(CRC16_BYTE_1);
 
-    stdio_putchar_raw(XON);
+    if (send_subpacket.type_number == Z_CRCW) {
 
-    //uart_putc_raw(uart0, XON);
-
-    // show_subpacket_buffer(64);
-
-   // char *subpacket_type = get_zmodem_zdle_short_text_from_value(send_subpacket.type_number);
-
-   // dma_printf("Sending subpacket type %s (%c), size %i, checksum raw bytes %02x %02x\r\n", 
-   //     subpacket_type, send_subpacket.type_number, subpacket_size, CRC16_BYTE_0, CRC16_BYTE_1);
+        stdio_putchar_raw(XON);     // only after ZCRCW, as the spec says
+    }
 
 }
 
 
+// CRC-32 subpackets: the CRC covers the data and the frame-end letter, and
+// is sent inverted, low byte first.
+
 void zmodem_send_subpacket_crc_32() {
 
-   // uint32_t CRC32_SOFT = __UINT32_MAX__ ;
+    uint32_t crc = 0xffffffff;
 
+    for (size_t i = 0; i < send_subpacket.payload_size; i++) {
 
+        uint8_t send_byte = send_subpacket.payload_bytes[i];
 
+        crc = update_crc_32(crc, send_byte);
+
+        send_zdle_escaped_char(send_byte);
+    }
+
+    stdio_putchar_raw(Z_DLE);
+    stdio_putchar_raw(send_subpacket.type_number);
+
+    crc = ~update_crc_32(crc, send_subpacket.type_number);
+
+    for (int i = 0; i < 4; i++) {
+
+        send_zdle_escaped_char((crc >> (8 * i)) & 0xff);
+    }
+
+    if (send_subpacket.type_number == Z_CRCW) {
+
+        stdio_putchar_raw(XON);
+    }
 }
 
 

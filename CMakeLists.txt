@@ -16,6 +16,7 @@ target_sources(${PICO_LIBRARY_NAME} INTERFACE
     pico_zmodem_rx_bin_frame.c 
 
     pico_zmodem_tx_hex_frame.c 
+    pico_zmodem_tx_bin_frame.c 
 
     pico_zmodem_rx_sub_packet.c
 
